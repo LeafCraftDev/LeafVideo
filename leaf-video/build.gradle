@@ -29,6 +29,7 @@ def compileAndRunNativeGate1 = tasks.register('compileAndRunNativeGate1') {
     }
     inputs.files(
         rootProject.file('resource/LeafVideo/native/leafvideo.h'),
+        rootProject.file('resource/LeafVideo/native/lcv_adr005_engines.h'),
         rootProject.file('resource/LeafVideo/native/lcv_accel.c'),
         rootProject.file('resource/LeafVideo/native/lcv_codec_system_plugins.c'),
         rootProject.file('resource/LeafVideo/native/obs_leafvideo_plugin.c'),

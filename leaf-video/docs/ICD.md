@@ -3,7 +3,7 @@
 - **Document ID:** `LCV-ICD-1.0`
 - **Format Version:** `0x0001` (`"LCV_V001"`)
 - **License:** `MIT` ([`leaf-video/LICENSE`](../LICENSE) — Open Standard & Reference Specification; zero lock-in, royalty-free interoperability)
-- **Governing ADRs:** [`leaf-video-ADR-001`](adr/leaf-video-ADR-001-spatiotemporal-gray-hilbert-video-codec-and-mkv-transform.md), [`leaf-video-ADR-002`](adr/leaf-video-ADR-002-three-tier-open-standard-and-commercial-product-architecture.md), [`leaf-video-ADR-003`](adr/leaf-video-ADR-003-spatiotemporal-database-decode-map-and-causal-compaction.md), [`leaf-video-ADR-004`](adr/leaf-video-ADR-004-bitwise-simd-and-non-video-hardware-accelerator-offload.md)
+- **Governing ADRs:** [`leaf-video-ADR-001`](adr/leaf-video-ADR-001-spatiotemporal-gray-hilbert-video-codec-and-mkv-transform.md), [`leaf-video-ADR-002`](adr/leaf-video-ADR-002-three-tier-open-standard-and-commercial-product-architecture.md), [`leaf-video-ADR-003`](adr/leaf-video-ADR-003-spatiotemporal-database-decode-map-and-causal-compaction.md), [`leaf-video-ADR-004`](adr/leaf-video-ADR-004-bitwise-simd-and-non-video-hardware-accelerator-offload.md), [`leaf-video-ADR-005`](adr/leaf-video-ADR-005-declarative-consolidation-color-invariant-atlases-and-modulated-matrix-noise-panes.md)
 - **Canonical Reference Implementation:** `resource/LeafVideo/native/` (`leafvideo.h` public C99/C11 SDK header; `lcv_accel.c` C11 reference decoder, encoder, compressed-domain transformer, `AVX2`/`NEON` SIMD kernels, and inline CUDA Driver API PTX kernels `lcv_batch_analyze_superblock`, `lcv_gpu_encode_tiles`, `lcv_gpu_assemble_superblock`; `lcv_cube_kernel.comp` `Vulkan` `GLSL 4.50` compute shader; `lcv_codec_system_plugins.c` container/frame probe & thumbnail SDK; `obs_leafvideo_plugin.c` `libobs v30` plugin; `lcv_cli_and_test.c` native CLI & Gate 1 verification suite).
 - **Endianness & `VarInt` Convention:** All multi-byte fixed-width integers (`uint16`, `uint24`, `uint32`, `uint48`, `uint64`) are **Big-Endian (Network Byte Order)**. Unsigned `VarInt` fields use 7-bit little-endian base-128 (`LEB128`) continuation encoding bounded to at most `4 bytes` (`shift < 28`, range $0 \dots 2^{28}-1$): each byte contributes `(byte & 0x7F) << shift` while `(byte & 0x80) != 0`; decoders MUST reject any `VarInt` whose 4th byte has bit `7` set (`shift >= 28`) or that overruns the slice limit (`lcv_read_varint`).
 
@@ -11,7 +11,7 @@
 
 ## 1. Scope & Design Invariants
 
-This Interface Control Document (ICD) defines the **all-or-none normative wire grammar** and deterministic integer reconstruction rules of `.lcv` standalone stream files, Matroska `.mkv` (`CodecID = "V_LCV1"`) packet payloads, and `LCVU` UDP datagrams. Sections 1–6, 7.1, 8, and 9.1 are **Normative** (every conformant decoder MUST implement them bit-for-bit with zero undefined behavior). Sections 7.2–7.4 and 9.2 are **Informative** (encoder decision heuristics, operating presets, multi-fovea SDF shapes, and hardware workgroup dispatch that emit standard `0x0001` wire syntax without changing decoder state).
+This Interface Control Document (ICD) defines the **all-or-none normative wire grammar** and deterministic integer reconstruction rules of `.lcv` standalone stream files, Matroska `.mkv` (`CodecID = "V_LCV1"`) packet payloads, and `LCVU` UDP datagrams. Sections 1–6, 7.1, 8, 9.1, 10, and 11 are **Normative** (every conformant decoder MUST implement them bit-for-bit with zero undefined behavior). Sections 7.2–7.4 and 9.2 are **Informative** (encoder decision heuristics, operating presets, multi-fovea SDF shapes, and hardware workgroup dispatch that emit standard `0x0001` wire syntax without changing decoder state).
 
 > **Open Format & Interoperability License (`MIT`):** While the commercial Tier 2 Studio GUI installers and Tier 3 Native SIMD/GPU & Wireless UEP SDK binaries (`resource/LeafVideo`) are distributed under the **LeafCraft Commercial Software License** (`LicenseRef-LeafCraft-Commercial`, [`resource/LeafVideo/LICENSE`](../../resource/LeafVideo/LICENSE)), this `.lcv` / `V_LCV1` binary specification (`LCV-ICD-1.0`) and the `:leaf-video` module (`leaf-video/`) are openly licensed under the **MIT License** ([`leaf-video/LICENSE`](../LICENSE)). Streamers, video editors, NLE plugins, `ffmpeg`/VLC demuxers, and hardware integrations may freely inspect, implement, or reverse-engineer `.lcv` / `V_LCV1` readers, writers, and compressed-domain transformers without royalty or license-server lock-in.
 
@@ -46,6 +46,9 @@ A `.lcv` stream is an append-only sequence of self-contained `Superblock` record
 |     - uint32 lsbTileOffsets[N_tiles] (4 * N_tiles bytes, Big-Endian)  |
 |     - Tile (tx, ty) Tail LSB Slice (lsbSliceByteLen16 bytes:          |
 |       bottom B_lsb = (B - 8) + s planes g_{B_lsb - 1}..g_0)           |
++-----------------------------------------------------------------------+ Offset sec4End
+| 5. [Optional] Modulated Noise Pane Descriptor (43 bytes raw when      |
+|    LCV_FLAG_NOISE_PANE_SEC5 == 1; 0 bytes when omitted/stripped)      |
 +-----------------------------------------------------------------------+ Offset superblockByteSize
 ```
 
@@ -64,7 +67,7 @@ Decoders (`lcv_parse_superblock_header_ex`) MUST validate all fields below and r
 | `0x0E` | `uint8` | `depthK8` | Temporal depth $K \in \{1, 2, 4, 8, 16\}$ frames in this superblock. Decoders MUST reject any Superblock where `depthK8` $\notin \{1, 2, 4, 8, 16\}$. |
 | `0x0F` | `uint8` | `bitDepth8` | Channel bit depth $B \in \{8, 10, 12\}$ (`8` = 8-bit `RGBA32`; `10` = 10-bit studio mezzanine; `12` = 12-bit DI/mastering). Decoders MUST reject any Superblock where `bitDepth8` $\notin \{8, 10, 12\}$. |
 | `0x10` | `uint8` | `colorSpace8` | Bits `6..0`: `0x00 = YCoCg_R_RGBA`, `0x01 = DIRECT_RGBA` (values `0x02..0x7F` are reserved and MUST be `0`; per-cube `LCV_DELTA_FLAG_DIRECT_RGBA` overrides `0x00` to direct `RGBA` for that cube). Bit `7` (`0x80`): `LCV_COLOR_FLAG_QUADTREE_DIR` (`1` = Section 2 & 3 use `16/32/64` quadtree directory coalescing). |
-| `0x11` | `uint8` | `flags8` | Bit 0 (`0x01`): `LCV_FLAG_ZSTD_POOL` (Section 4A and Section 4B are compressed as independent size-prefixed Zstd frames; Section 9.1).<br>Bit 1 (`0x02`): `LCV_FLAG_LSB_STRIPPED` (Section 4B tail pool stripped; `lsbPoolCompressedLen32 == 0`).<br>Bit 2 (`0x04`): `LCV_FLAG_INLINE_RECODE_PARTIAL` (uncompressed Section 4B begins with 4-byte checkpoint `(uint16 recodedCursor16, uint16 priorTuningProfile16)` before `lsbTileOffsets[N_tiles]`).<br>Bit 3 (`0x08`): `LCV_FLAG_KEYED_CODEBOOK` (reserved for keyed structural codebook; `0` in unkeyed streams).<br>Bit 4 (`0x10`): `LCV_FLAG_SUPERSEDED_OR_SLACK` (in-place slack gap or superseded record skipped by sequential/Matroska readers).<br>Bit 5 (`0x20`): `LCV_FLAG_ZSTD_DICT_POOL` (reserved dictionary flag; `0` in standalone superblocks).<br>Bit 6 (`0x40`): `LCV_FLAG_DECODE_MAP_INDIRECTION` (reserved indirection flag).<br>Bit 7 (`0x80`): Reserved (`0`). |
+| `0x11` | `uint8` | `flags8` | Bit 0 (`0x01`): `LCV_FLAG_ZSTD_POOL` (Section 4A and Section 4B are compressed as independent size-prefixed Zstd frames; Section 9.1).<br>Bit 1 (`0x02`): `LCV_FLAG_LSB_STRIPPED` (Section 4B tail pool stripped; `lsbPoolCompressedLen32 == 0`).<br>Bit 2 (`0x04`): `LCV_FLAG_INLINE_RECODE_PARTIAL` (uncompressed Section 4B begins with 4-byte checkpoint `(uint16 recodedCursor16, uint16 priorTuningProfile16)` before `lsbTileOffsets[N_tiles]`).<br>Bit 3 (`0x08`): `LCV_FLAG_KEYED_CODEBOOK` (gates declarative/range-coded superblock payload — `Engine-A2` lossless and `Engine-C3` compact lossy profiles per `leaf-video-ADR-005`; `0` in unkeyed bitplane streams).<br>Bit 4 (`0x10`): `LCV_FLAG_SUPERSEDED_OR_SLACK` (in-place slack gap or superseded record skipped by sequential/Matroska readers).<br>Bit 5 (`0x20`): `LCV_FLAG_ZSTD_DICT_POOL` (reserved dictionary flag; `0` in standalone superblocks).<br>Bit 6 (`0x40`): `LCV_FLAG_DECODE_MAP_INDIRECTION` (reserved indirection flag).<br>Bit 7 (`0x80`): `LCV_FLAG_NOISE_PANE_SEC5` (trailing `43-byte` optional Section 5 modulated noise pane descriptor appended immediately after Section 4B; Section 10). |
 | `0x12..0x13` | `uint16` | `tilesX16` | Horizontal tile count. MUST equal $\lceil W / 16 \rceil = (W + 15) \gg 4$, and $N_{\text{tiles}} = \text{tilesX16} \cdot \text{tilesY16}$ MUST satisfy $1 \le N_{\text{tiles}} \le 65535$. |
 | `0x14..0x15` | `uint16` | `tilesY16` | Vertical tile count. MUST equal $\lceil H / 16 \rceil = (H + 15) \gg 4$. |
 | `0x16..0x17` | `uint16` | `roiTileX16` | Focal ROI center tile X coordinate for encoder/transformer distance-scaled RLE (informative to decoders). |
@@ -573,3 +576,70 @@ Because every $16 \times 16$ tile carries an independent 64-bit pointer `ptr64` 
    - `lcv_transpose_byte_channel_to_bitplanes8` transposes $N_{\text{samples}}$ channel bytes into eight 64-bit bitplane word arrays `uint64_t[8][N_samples >> 6]` in a single pass via a 3-stage SWAR `8x8` bit-matrix butterfly (or `AVX2` `_mm256_movemask_epi8`), feeding hardware `POPCNT`/`TZCNT` run extraction.
    - `lcv_fit_planar_3d_channel` and `lcv_compute_med2d_and_pack_planes` vectorize 3D planar candidate scoring (`_mm256_min_epi32` / `_mm256_max_epi32`), per-frame full-pel/half-pel trajectory `SAD` search (`_mm256_sad_epu8`), 4-channel causal `MED_2D` prediction, and `_mm256_movemask_epi8` 8-bitplane word packing.
 3. **Deterministic Prefix-Sum Pointer Assembly:** Encoded tile slices are concatenated in strict linear `tileIdx = 0 .. N_tiles - 1` order to compute `relByteOffset30`, `lsbTileOffsets[N_tiles]`, and `SEC-DED (72, 64)` syndromes, guaranteeing **100% byte-for-byte identical `.lcv` output** across single-threaded and parallel encoders.
+
+---
+
+## 10. Section 5 — Optional Matrix-Multiplied Modulated Noise Pane (`43 Bytes`, `LCV_FLAG_NOISE_PANE_SEC5 = 0x80`)
+
+When `flags8` bit `7` (`0x80`, `LCV_FLAG_NOISE_PANE_SEC5`) is set, an uncompressed **43-byte** `Section 5` descriptor is appended immediately after Section 4B at `sec4End = 0x0040 + 9 * N_words + msbPoolCompressedLen32 + lsbPoolCompressedLen32`, so `totalSbBytes = sec4End + 43` (`REQ-LCV-DC-003`..`005`, `leaf-video-ADR-005`). When `LCV_FLAG_NOISE_PANE_SEC5 == 0`, `Section 5` consumes **`0 bytes`**.
+
+| Byte Offset | Type | Field Name | Normative Definition & Validation Rules |
+| :--- | :--- | :--- | :--- |
+| `0x00` | `uint8` | `noiseFlags8` | Bit `0`: `0 = Q4` separable spatial taps (`N3a`), `1 = Ternary {-1, 0, +1}` multiplier-free taps (`N4`, `REQ-LCV-HW-001`). Bits `7..1`: reserved (`0`); decoders MUST reject any Section 5 where `(noiseFlags8 & 0xFE) != 0`. |
+| `0x01..0x06` | `int8[6]` | `cholL_Q4[6]` | Lower-triangular `3x3` integer Cholesky color-covariance matrix in signed `Q4` row-major order `(L00, L10, L11, L20, L21, L22)`, mapping 3 spatially-filtered unit-variance channels `(u0, u1, u2)` to correlated `(\Delta Y, \Delta C_o, \Delta C_g) = (L \cdot u) / 16`. |
+| `0x07..0x08` | `int8[2]` | `rhoH_Q4, rhoV_Q4` | Separable horizontal and vertical spatial correlation taps applied to the L1-resident `64x64x3` tileable noise pane (quantized to `{-1, 0, +1}` when `(noiseFlags8 & 0x01) != 0`). |
+| `0x09..0x0C` | `uint8[4]` | `lumaKnotsQ4[4]` | `4-knot` luma-modulation curve at fixed luma abscissae `Y = {0, 85, 170, 255}`, linearly interpolated once per frame into `uint8 lumaLut[256]`. |
+| `0x0D..0x2C` | `uint8[30]` | `modPanePacked[30]` | Coarse `10x6` `4-bit` spatial modulation pane in row-major order (2 nibbles/byte: high nibble `>> 4` = even `cellX`, low nibble `& 0x0F` = odd `cellX`), bilinearly interpolated across the frame with a **hard zero-gate** (`cell == 0 => gain = 0`) so crisp HUD/OSD/UI regions incur `0.00` injected noise (`REQ-LCV-DC-004`). |
+
+### Normative `Section 5` Execution & Zero-Drift Stripping Rules
+1. **Strict Post-Decode Display Pass (`REQ-LCV-DC-005`):** `Section 5` synthesis MUST execute strictly as a post-decode display pass after `Sections 1–4` reconstruction, with **zero feedback** into closed-loop temporal reference buffers (`encRec == decRec` regardless of `Section 5` presence). Display synthesis APIs (`lcv_native_apply_noise_pane_sec5_rgba`) MUST write to a disjoint output buffer and fail closed (`-1`) if the display output aliases or overlaps the clean reference input buffer.
+2. **Zero-Millisecond UAV / RF Stripping:** Relays and compressed-domain transformers MAY strip `Section 5` in `0 ms` without decoding `Sections 4A/4B` by clearing `LCV_FLAG_NOISE_PANE_SEC5` (`0x80`), truncating the trailing `43` bytes, and recomputing `headerCrc32` (`lcv_native_strip_noise_pane_sec5`).
+3. **Encoder Auto-Gate (`REQ-LCV-DC-004`):** Encoders MUST omit `Section 5` (`LCV_FLAG_NOISE_PANE_SEC5 = 0`, `0 bytes`) whenever the clean structural base already preserves `cleanHH / origHH >= 0.90`.
+4. **Deterministic Pane Synthesis (`SplitMix64` Integer Reference):**
+   - For frame offset $f \in [0, K-1]$ within a superblock having `frameIndex64`, initialize `state = (frameIndex64 + (uint64_t)f) * 0x9E3779B97F4A7C15ULL ^ 0xBF58476D1CE4E5B9ULL`.
+   - Each `SplitMix64` step computes `z = (state += 0x9E3779B97F4A7C15ULL); z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL; z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL; z ^= (z >> 31);`.
+   - For each channel $c \in \{0, 1, 2\}$ and cell $(py, px) \in [0..63]^2$, draw an approximate zero-mean unit-variance signed `Q4` sample using the triangular/Irwin-Hall sum of 4 signed 4-bit nibbles from `z`: `raw = ((z & 15) + ((z>>4)&15) + ((z>>8)&15) + ((z>>12)&15)) - 30` (mean `0`, $\sigma \approx 8.66$, scaled by `<< 1` into `Q4` $\sigma \approx 16$).
+   - **Separable Spatial Filtering (Wrap-Around on `64x64`):**
+     - When `(noiseFlags8 & 0x01) == 0` (`N3a`, `Q4` taps): Horizontal pass `h[y][x] = (16 * raw[y][x] + rhoH_Q4 * raw[y][(x - 1) & 63]) / normH`, Vertical pass `v[y][x] = (16 * h[y][x] + rhoV_Q4 * h[(y - 1) & 63][x]) / normV` where `norm = isqrt(256 + rho * rho)` (`Q4` unit-variance preservation).
+     - When `(noiseFlags8 & 0x01) != 0` (`N4`, multiplier-free ternary `{-1, 0, +1}`, `REQ-LCV-HW-001`): Zero multiplications — `rhoH_t = (rhoH_Q4 > 0) ? 1 : (rhoH_Q4 < 0 ? -1 : 0)` (similarly `rhoV_t`); horizontal pass `h[y][x] = (rhoH_t == 0) ? raw[y][x] : (((raw[y][x] + rhoH_t * raw[y][(x - 1) & 63]) * 181) >> 8)` implemented via pure shift-add (`((s << 7) + (s << 5) + (s << 4) + (s << 2) + s) >> 8`, $\approx s / \sqrt{2}$), followed by the identical vertical pass.
+   - **Color-Covariance `3x3` Cholesky Matmul (`Q4`):** For each `(py, px)` in `64x64`, compute `dY = (L00 * u0 + 8) >> 4`, `dCo = (L10 * u0 + L11 * u1 + 8) >> 4`, `dCg = (L20 * u0 + L21 * u1 + L22 * u2 + 8) >> 4` (stored in L1-resident `int16_t pane[64][64][3]`).
+   - **Hard Zero-Gated `10x6` Spatial Modulation & `4-Knot` Luma LUT:** Expand `lumaKnotsQ4[4]` linearly across `Y = {0, 85, 170, 255}` into `uint8_t lumaLut[256]`. For pixel $(x, y)$ with owning grid cell `cx = (x * 10) / W`, `cy = (y * 6) / H`, if `grid[cy][cx] == 0` then `gain = 0` (**hard zero-gate**, guaranteeing `HUDLeak = 0.00`); otherwise bilinearly interpolate the 4 surrounding grid cells (with zero-valued neighbor cells contributing `0`) to obtain `modQ4`, compute `totalGainQ8 = lumaLut[Y] * modQ4`, and add `(pane[y & 63][x & 63][c] * totalGainQ8 + 2048) >> 12` to `(Y, Co, Cg)` before clamping `(R, G, B)` to `[0, 255]` (leaving Alpha strictly untouched).
+
+---
+
+## 11. Keyed Declarative & Compact Lossy Engines (`LCV_FLAG_KEYED_CODEBOOK = 0x08`)
+
+When `flags8` bit `3` (`0x08`, `LCV_FLAG_KEYED_CODEBOOK`) is set, the superblock carries a zero-`Zstd`, integer range-coded `Engine-A2` (lossless) or `Engine-C3` (compact lossy) payload (`REQ-LCV-DC-001`, `REQ-LCV-DC-002`, `REQ-LCV-DC-006`, `leaf-video-ADR-005`).
+
+### 11.1 Superblock Container & `SEC-DED (72, 64)` CTU Directory Framing
+To maintain `100%` length-scanner compatibility across all `.lcv` demuxers, OBS/VLC/GStreamer/OpenFX/Resolve plugins, and Matroska `V_LCV1` packetizers:
+- `colorSpace8` MUST have bit `7` (`LCV_COLOR_FLAG_QUADTREE_DIR = 0x80`) set and `fpsDenRaw >> 16` (`qtWords`) MUST equal `1` (whole-frame mode) or `1 + ctuCount` (`64x64` CTU-isolated `O(1)` spatial-crop mode, where `ctuX = ceil(tilesX / 4)`, `ctuY = ceil(tilesY / 4)`, `ctuCount = ctuX * ctuY`).
+- `lsbPoolCompressedLen32` MUST be `0` (`LCV_FLAG_LSB_STRIPPED = 0x02` may be `0` for lossless `Engine-A2` or `1` for lossy `Engine-C3`). Total superblock byte length remains identically `64 + qtWords * 9 + msbPoolCompressedLen32 + lsbPoolCompressedLen32 + (hasSec5 ? 43 : 0)`.
+- **Directory Word `0` (`dir[0]`, protected by `SEC-DED (72, 64)` at `syn[0]`):** Keyed Engine Descriptor (`uint64`):
+  - Bits `63..56` (`engineMode8`): `0x01 = Engine-A2` (bit-exact lossless declarative core), `0x02 = Engine-C3` (compact lossy `8x8` QPel + `IDCT8/4` + in-loop deblocking core). Any other value MUST be rejected (`S-004`).
+  - Bits `55..48` (`keyedFlags8`): Bit `0` (`0x01`): `1 = 64x64` CTU-isolated `O(1)` spatial-crop mode (`qtWords == 1 + ctuCount`, all MVs and spatial predictors strictly bounded within each `64x64` CTU per `REQ-LCV-DC-006`). Bit `1` (`0x02`): `1 =` Alpha channel active (`4:4:4:4`); `0 =` opaque `Alpha = 255`. Bits `7..2`: reserved (`0`).
+  - Bits `47..40` (`qY8`): Luma quantization step (`1..64` for `Engine-C3`; `0` for lossless `Engine-A2`).
+  - Bits `39..32` (`qC8`): Chroma/Alpha quantization step (`1..64` for `Engine-C3`; `0` for lossless `Engine-A2`).
+  - Bits `31..0` (`reserved32`): Reserved (`0`).
+- **Directory Words `1..ctuCount` (when `keyedFlags8 & 0x01 != 0`, each protected by `SEC-DED (72, 64)`):** Per-`64x64`-CTU slice descriptor (`bits 63..32 = relByteOffset32`, `bits 31..0 = sliceByteLen32`) indexing independent range-coded slices inside Section 4A. Compressed-domain `O(1)` cropping to CTU-aligned bounds (`tileX0, tileY0, cropTilesX, cropTilesY` multiples of `4`) copies only intersecting CTU slices and rewrites `dir[1..dstCtuCount]`, `syn[...]`, and `headerCrc32` without decoding pixels. Single-CTU corruption or uncorrectable `DED` is quarantined strictly to that `64x64` CTU.
+
+### 11.2 Carryless 32-Bit Adaptive Binary Range Coder (Zero `Zstd`)
+Both `Engine-A2` and `Engine-C3` share a deterministic carryless 32-bit binary range coder (`low`, `range` initialized to `0xFFFFFFFF`, top-byte renormalization while `(low ^ (low + range)) < (1 << 24)` or `range < (1 << 16)` with `range = (-low) & 0xFFFF`) using 12-bit adaptive probabilities `prob in [1..4095]` updated by `prob += (4096 - prob) >> 5` on `bit == 1` and `prob -= prob >> 5` on `bit == 0`.
+
+### 11.3 `Engine-A2` Lossless Declarative Core (`engineMode8 = 0x01`, `REQ-LCV-DC-001`)
+Operates over exact reversible signed `YCoCg-R` (`Co = R - B`, `t = B + floor(Co/2)`, `Cg = G - t`, `Y = t + floor(Cg/2)`) plus `Alpha` with zero modular wraparound (`L_inf = 0`). For each frame $t \in [0, K-1]$ and each `16x16` tile (within the slice's CTU or full frame):
+- Signals `tileMode2 in {0, 1, 2, 3}` and per-tile `Q3` `CCLM` slopes `(alphaCo, alphaCg) in [-8..+7]`:
+  - `Mode 0`: Cross-tile half-pel MV `(dxH, dyH)` (clamped to slice bounds) + per-channel mean bias + 12-context range-coded residuals.
+  - `Mode 1`: Causal `MED-2D` spatial prediction (clamped to slice bounds) + 12-context range-coded residuals.
+  - `Mode 2`: Exact motion + bias zero-skip (`0` residual bits; decoder reconstructs directly from reference + bias).
+  - `Mode 3`: Declarative `16x16` `Q4` Planar surface (`C0 + ((gx * x + gy * y + 8) >> 4)`) per channel + 12-context range-coded residuals.
+
+### 11.4 `Engine-C3` Compact Lossy Core (`engineMode8 = 0x02`, `REQ-LCV-DC-002`)
+Operates closed-loop (`encRec == decRec` bit-for-bit across `Y, Co, Cg` and optional `Alpha`, zero external `Zstd`, learned `ColorInv8` strictly disabled):
+- **Prediction:** Each `16x16` tile selects among:
+  - `Mode 0` (`INTRA_8x8`): Four `8x8` blocks each selecting directional Intra (`0 = DC`, `1 = Horiz`, `2 = Vert`, `3 = Planar`).
+  - `Mode 1` (`PLANAR_16x16`): Continuing-gradient `16x16` `Q4` planar surface (`C0, gx, gy`) predicted from West/North neighbor planes.
+  - `Mode 2` (`INTER_16x16_QPEL`): Single `16x16` 6-tap integer quarter-pel MV (`[1, -5, 20, 20, -5, 1] / 32`) + affine `Q4` gain/bias (`gainQ4 in [8..24]`, `bias`).
+  - `Mode 3` (`INTER_4x8x8_QPEL`): Four independent `8x8` 6-tap integer quarter-pel MVs + per-tile affine `Q4` gain/bias.
+- **Unit-Gain Orthonormal Integer `IDCT8/4` & CABAC Transform Coding:** Residuals on each `8x8` block undergo unit-gain orthonormal integer `FDCT8`/`IDCT8` (verified by `lcv_native_idct84_self_test` to `maxErr <= 2`), uniform quantization (`qY` on `Y`, `qC` on `Co/Cg/A`; keyframe frame `t == 0` uses `max(1, (q * 3 + 2) / 4)`), and CABAC coding of `CBF`, zigzag `Last-NZ`, significance flags, and `gt1/gt2/Exp-Golomb` levels.
+- **Integer In-Loop Deblocking:** After each frame $t$ is reconstructed inside the slice, lightweight integer 2-pixel boundary deblocking runs across `8x8` interior tile edges on `(Y, Co, Cg)` inside the reference loop (`encRec == decRec`). Optional `Section 5` (`LCV_FLAG_NOISE_PANE_SEC5 = 0x80`) may be appended after Section 4B and executes strictly post-decode (`Section 10`).
