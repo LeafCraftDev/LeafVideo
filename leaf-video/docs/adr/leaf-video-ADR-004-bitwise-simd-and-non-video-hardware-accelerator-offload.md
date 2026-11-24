@@ -12,12 +12,12 @@
 
 Competing with `H.264`, `HEVC`, and `AV1` as a live capture and low-latency streaming format requires confronting why those codecs rely on dedicated fixed-function silicon (`NVENC`, `AMF`, `QuickSync`, or embedded IP-camera ASICs):
 
-1. **Why Software `x265` Fails for Streaming While `Parsec` Uses Hardware `HEVC`:**
+1. **Software `x265` Streaming Latency vs. Hardware `HEVC` (`Parsec`):**
    - CPU software encoders (`x265`, `SVT-AV1`) achieve high compression by buffering `20–40` frames in a lookahead queue (`330–660 ms` latency) and evaluating recursive variable-size coding tree units (`CTUs` up to $64 \times 64$), 8-tap fractional-pel interpolation filters, 2D Cosine Transforms (`DCT`), and bit-serial context-adaptive arithmetic coding (`CABAC`).
    - Low-latency desktop streaming (`Parsec`, `Moonlight`) avoids CPU `x265` entirely and instead drives the GPU's fixed-function `NVENC`/`AMF` silicon block in zero-reorder mode (`0 B-frames`, `1-frame` lookahead, `2–4 ms` encode time) directly from VRAM.
    - However, on a streamer's gaming PC, `NVENC` sessions are already saturated by the live Twitch/YouTube broadcast, locked to lossy `4:2:0` chroma without `Alpha` transparency (`VOD-4`), and incapable of compressed-domain editing.
 
-2. **Why Battery-Powered Drones, Model Planes, and Robotics Struggle with `H.264` / `HEVC`:**
+2. **`H.264` / `HEVC` Constraints on Battery-Powered Drones, Model Planes, and Robotics:**
    - Small aerial vehicles and mobile robots (`1–3 W` power envelope) either carry a tiny IP-camera SoC with a rigid `4:2:0` `H.264`/`HEVC` ASIC or an embedded general-purpose processor (`ARM Cortex-A` with `NEON`, Raspberry Pi CM4/Zero, or a small FPGA) that lacks a video encoder ASIC.
    - Even when a hardware `H.264`/`HEVC` ASIC is present onboard, it exhibits two critical failure modes for high-speed teleoperation:
      - **Whole-Frame Scanout Latency (`25–45 ms` glass-to-glass):** Frame-based encoders wait for all `1080` scanlines to roll off the CMOS sensor (`16.6 ms` at `60 fps`) before encoding and packetizing, inducing pilot oscillation during fast flight.

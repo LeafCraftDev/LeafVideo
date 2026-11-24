@@ -23,7 +23,7 @@ However, evaluating `.lcv` as a practical primary recording and editing format f
 | **Voxel Gameplay — 1:1 Native (`VOD-2A` `MINECRAFT`)** | `~138 GB` (`52x`) | `~2,240 GB` (`3.2x`) | **`~211–330 GB` (`21.7x–33.9x`)** | Waiting until stream end to post-process requires `2.2 TB` of temporary disk staging. |
 | **Scaled / High-Motion Foliage (`VOD-2B`, `VOD-3` `park_joy`)** | `~180–265 GB` (`27x–40x`) | `~2,560–3,580 GB` (`2.0x–2.8x`) | **`~645–1,490 GB` (`4.8x–11.1x`)** | Grid-boundary texture crossings during camera pans force redundant re-encoding. |
 
-### 2. Why Fixed Grid Coupling Fights Natural Camera Motion
+### 2. Fixed Grid Coupling vs. Natural Camera Motion
 
 When every `Superblock` hardwires a 1:1 coupling between **where a tile is stored on disk** (`pointerDir[tileIdx]`) and **where/when it appears on screen** (`(tileX, tileY)` for frames $t_0 \dots t_0 + K - 1$):
 1. **Cross-Tile Camera Pans (`VOD-2A/B` `MINECRAFT`, `VOD-3` `park_joy`):** When the camera pans by `(dx, dy)` pixels, a $16 \times 16$ texture patch that **already exists in decoder memory** at `(x - dx, y - dy)` crosses a $16 \times 16$ grid line and must be re-encoded from scratch in the adjacent tile's bitstream.

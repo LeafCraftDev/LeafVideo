@@ -4,7 +4,7 @@
 
 ---
 
-## 1. Why the Spec (`LCV-ICD-1.0`) Is 100% Free (`MIT`)
+## 1. Open Specification (`LCV-ICD-1.0`, `MIT`)
 
 When a streamer, video editor, or robotics engineer chooses a recording or streaming format, their #1 operational risk is **file lock-in**:
 > *"If I record 500 GB of footage in `.lcv` / `.mkv` (`V_LCV1`), can `ffmpeg`, VLC, my teammates, or my future self open it in 5 years without a license server?"*
